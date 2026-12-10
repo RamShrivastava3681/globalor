@@ -156,15 +156,22 @@ export function PurchasesPage({ embedded = false }: { embedded?: boolean } = {})
     queryFn: async () => {
       // Procurement counterparties live in two tables: /vendors (name) and
       // /suppliers (company_name). Merge both so suppliers onboarded from
-      // either page appear in the purchase-invoice dropdown.
+      // either page appear in the purchase-invoice dropdown, deduplicated by
+      // name so the same supplier does not show twice.
       const [vendors, suppliers] = await Promise.all([
         api.get<any[]>("/vendors").catch(() => []),
         api.get<any[]>("/suppliers").catch(() => []),
       ]);
-      const merged = [
-        ...((vendors ?? []).map((v: any) => ({ ...v, name: v.name }))),
-        ...((suppliers ?? []).map((s: any) => ({ ...s, name: s.company_name ?? s.name }))),
-      ];
+      const seen = new Set<string>();
+      const merged: any[] = [];
+      const add = (item: any) => {
+        const key = String(item.name ?? "").trim().toLowerCase();
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        merged.push(item);
+      };
+      for (const v of (vendors ?? [])) add({ ...v, name: v.name });
+      for (const s of (suppliers ?? [])) add({ ...s, name: s.company_name ?? s.name });
       return merged.sort((a: any, b: any) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
     },
   });

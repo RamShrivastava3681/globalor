@@ -56,6 +56,8 @@ function ReportViewPage() {
   const [bulkSummary, setBulkSummary] = useState<any[]>([]);
   const [bulkValidation, setBulkValidation] = useState<any>(null);
 
+  const [reportTotals, setReportTotals] = useState<{ total_amount: number; total_invoices: number; total_outstanding: number; total_paid: number } | null>(null);
+
   const { data: customers = [] } = useQuery({
     queryKey: ["customers"],
     queryFn: async () => (await api.get<any[]>("/customers")) ?? [],
@@ -172,6 +174,16 @@ function ReportViewPage() {
           setData(result.data ?? []);
           setTotalItems(result.total ?? 0);
           setTotalPages(result.totalPages ?? 1);
+          if (tabId === "purchase-invoices") {
+            setReportTotals({
+              total_amount: result.total_amount ?? 0,
+              total_invoices: result.total_invoices ?? 0,
+              total_outstanding: result.total_outstanding ?? 0,
+              total_paid: result.total_paid ?? 0,
+            });
+          } else {
+            setReportTotals(null);
+          }
         } else {
           const rows = result?.rows ?? (Array.isArray(result) ? result : (result ?? []));
           setData(rows);
@@ -181,6 +193,16 @@ function ReportViewPage() {
           }
           setTotalItems(rows.length);
           setTotalPages(1);
+          if (tabId === "purchase-invoices") {
+            setReportTotals({
+              total_amount: result.total_amount ?? 0,
+              total_invoices: result.total_invoices ?? 0,
+              total_outstanding: result.total_outstanding ?? 0,
+              total_paid: result.total_paid ?? 0,
+            });
+          } else {
+            setReportTotals(null);
+          }
         }
       }
     } catch (err) {
@@ -278,7 +300,7 @@ function ReportViewPage() {
     const url = qs ? `/reports/${tabId}?${qs}` : `/reports/${tabId}`;
     const result = await api.get<any>(url);
     const allData = result?.rows ?? (Array.isArray(result) ? result : (result?.data ?? result ?? []));
-    return allData.filter((row: any) => {
+    const filtered = allData.filter((row: any) => {
       if (statusFilter !== "all") {
         const rowStatus = (row.status ?? row.proforma_status ?? "").toLowerCase();
         if (rowStatus !== "") {
@@ -298,6 +320,17 @@ function ReportViewPage() {
       }
       return true;
     });
+    return {
+      data: filtered,
+      totals: tabId === "purchase-invoices"
+        ? {
+            total_amount: result.total_amount ?? 0,
+            total_invoices: result.total_invoices ?? 0,
+            total_outstanding: result.total_outstanding ?? 0,
+            total_paid: result.total_paid ?? 0,
+          }
+        : null,
+    };
   }
 
   function buildPnlRows() {
@@ -398,7 +431,7 @@ function ReportViewPage() {
         return;
       }
 
-      const allData = await fetchExportData();
+      const { data: allData, totals } = await fetchExportData();
       if (allData.length === 0) {
         toast.error("No data to export");
         return;
@@ -416,6 +449,19 @@ function ReportViewPage() {
         cols.map((c) => c.label),
         ...allData.map((row: any) => cols.map((c) => c.render(row))),
       ];
+      if (tabId === "purchase-invoices" && totals) {
+        wsData.push([]);
+        wsData.push(cols.map((c) => {
+          switch (c.key) {
+            case "id": return "TOTALS";
+            case "amount": return fmtMoney(totals.total_amount);
+            case "outstanding_amount": return fmtMoney(totals.total_outstanding);
+            case "amount_paid": return fmtMoney(totals.total_paid);
+            case "invoice_number": return totals.total_invoices.toLocaleString();
+            default: return "";
+          }
+        }));
+      }
       const ws = XLSX.utils.aoa_to_sheet(wsData);
       ws["!cols"] = cols.map(() => ({ wch: 20 }));
       const wb = XLSX.utils.book_new();
@@ -556,7 +602,7 @@ function ReportViewPage() {
         return;
       }
 
-      const allData = await fetchExportData();
+      const { data: allData, totals } = await fetchExportData();
       if (allData.length === 0) { toast.error("No data to export"); return; }
       const cols = visibleColumnsList.length > 0 ? visibleColumnsList : columns;
       const reportLabel = TABS.find((t) => t.id === tabId)?.label ?? tabId;
@@ -574,6 +620,19 @@ function ReportViewPage() {
           return val.length > 40 ? val.substring(0, 40) + "..." : val;
         })
       );
+
+      if (tabId === "purchase-invoices" && totals) {
+        tableBody.push(cols.map((c) => {
+          switch (c.key) {
+            case "id": return "TOTALS";
+            case "amount": return fmtMoney(totals.total_amount);
+            case "outstanding_amount": return fmtMoney(totals.total_outstanding);
+            case "amount_paid": return fmtMoney(totals.total_paid);
+            case "invoice_number": return totals.total_invoices.toLocaleString();
+            default: return "";
+          }
+        }));
+      }
 
       (doc as any).autoTable({
         startY: 38,
@@ -936,6 +995,23 @@ function ReportViewPage() {
               totalItems={totalItems}
               isPaginated={isPaginated}
               onPageChange={setPage}
+            />
+          </div>
+        ) : tabId === "purchase-invoices" ? (
+          <div className="space-y-4">
+            <PurchaseInvoicesTotals totals={reportTotals} />
+            <TableView
+              data={filtered}
+              columns={visibleColumnsList}
+              tabId={tabId}
+              loading={loading}
+              page={page}
+              totalPages={totalPages}
+              totalItems={totalItems}
+              isPaginated={isPaginated}
+              onPageChange={setPage}
+              showTotals={reportTotals != null}
+              totals={reportTotals}
             />
           </div>
         ) : (
@@ -1404,6 +1480,7 @@ function BulkPaymentsSummary({
 
 function TableView({
   data, columns, tabId, loading, page, totalPages, totalItems, isPaginated, onPageChange,
+  showTotals, totals,
 }: {
   data: any[];
   columns: { key: string; label: string; render: (row: any) => string }[];
@@ -1414,6 +1491,8 @@ function TableView({
   totalItems: number;
   isPaginated: boolean;
   onPageChange: (p: number) => void;
+  showTotals?: boolean;
+  totals?: { total_amount: number; total_invoices: number; total_outstanding: number; total_paid: number } | null;
 }) {
   return (
     <Card
@@ -1455,6 +1534,32 @@ function TableView({
                   ))}
                 </tr>
               ))}
+              {showTotals && totals && (
+                <tr className="border-t-2 border-border bg-muted/50 font-semibold">
+                  {columns.map((c) => {
+                    const cellValue = (() => {
+                      switch (c.key) {
+                        case "id": return "TOTALS";
+                        case "amount": return fmtMoney(totals.total_amount);
+                        case "outstanding_amount": return fmtMoney(totals.total_outstanding);
+                        case "amount_paid": return fmtMoney(totals.total_paid);
+                        case "invoice_number": return totals.total_invoices.toLocaleString();
+                        default: return "";
+                      }
+                    })();
+                    return (
+                      <td
+                        key={c.key}
+                        className={`px-6 py-3 text-right ${
+                          c.key === "id" ? "font-bold" : ""
+                        }`}
+                      >
+                        {cellValue}
+                      </td>
+                    );
+                  })}
+                </tr>
+              )}
             </tbody>
           </table>
 
@@ -1502,6 +1607,40 @@ function TableView({
           )}
         </div>
       )}
+    </Card>
+  );
+}
+
+function PurchaseInvoicesTotals({ totals }: { totals: { total_amount: number; total_invoices: number; total_outstanding: number; total_paid: number } | null }) {
+  if (!totals) return null;
+  return (
+    <Card>
+      <div className="flex items-center justify-between w-full">
+        <div>
+          <div className="font-display font-semibold">Purchase Invoice Totals</div>
+          <div className="text-xs font-normal text-muted-foreground mt-0.5">
+            Aggregated across all filtered purchase invoices
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Total Invoices</div>
+          <div className="mt-1 text-sm font-bold tracking-tight">{totals.total_invoices.toLocaleString()}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Total Invoice Amount</div>
+          <div className="mt-1 text-sm font-bold tracking-tight">{fmtMoney(totals.total_amount)}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Total Outstanding</div>
+          <div className="mt-1 text-sm font-bold tracking-tight">{fmtMoney(totals.total_outstanding)}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-muted/20 p-3">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Total Paid</div>
+          <div className="mt-1 text-sm font-bold tracking-tight">{fmtMoney(totals.total_paid)}</div>
+        </div>
+      </div>
     </Card>
   );
 }
