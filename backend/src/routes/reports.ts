@@ -476,7 +476,95 @@ router.get("/suppliers", requireAuth, async (req: AuthRequest, res: Response) =>
     if (from || to) {
       vendors = vendors.filter((v) => isInRange(v.created_at));
     }
-    res.json(vendors.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')));
+
+    // Enrich vendors with purchase invoice statistics (mirrors customers report logic)
+    const [purchaseInvoices] = await Promise.all([
+      scanTable<PurchaseInvoice>(TABLES.PURCHASE_INVOICES, getCompanyFilter(req.user!)),
+    ]);
+
+    const PURCHASE_OPEN = new Set(["draft", "submitted", "approved", "advanced", "overdue", "disputed"]);
+    const PURCHASE_CLOSED = new Set(["funded", "paid"]);
+
+    const invoicesByVendor = new Map<string, PurchaseInvoice[]>();
+    for (const pi of purchaseInvoices) {
+      if (pi.vendor_id) {
+        const list = invoicesByVendor.get(pi.vendor_id) ?? [];
+        list.push(pi);
+        invoicesByVendor.set(pi.vendor_id, list);
+      }
+    }
+
+    const enriched = vendors.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')).map((v) => {
+      const vendorInvoices = invoicesByVendor.get(v.id) ?? [];
+      const count = vendorInvoices.length;
+      const closed = vendorInvoices.filter((pi) => PURCHASE_CLOSED.has(pi.status)).length;
+      const open = vendorInvoices.filter((pi) => PURCHASE_OPEN.has(pi.status)).length;
+      const totalInvoiced = vendorInvoices.reduce((sum, pi) => sum + Number(pi.amount), 0);
+      const outstanding = vendorInvoices
+        .filter((pi) => pi.status !== "paid" && pi.status !== "funded")
+        .reduce((sum, pi) => sum + Number(pi.amount), 0);
+      const totalPaid = vendorInvoices
+        .filter((pi) => pi.status === "paid" && pi.amount_paid != null)
+        .reduce((sum, pi) => sum + Number(pi.amount_paid), 0);
+
+      // Pay days calculations (only for paid invoices with both dates)
+      const payDays: number[] = [];
+      for (const pi of vendorInvoices) {
+        if (pi.status === "paid" && pi.issue_date && pi.paid_date) {
+          const days = diffDaysUTC(pi.issue_date, pi.paid_date);
+          if (days >= 0) payDays.push(days);
+        }
+      }
+      payDays.sort((a, b) => a - b);
+
+      const avgDays = payDays.length > 0
+        ? Math.round(payDays.reduce((a, b) => a + b, 0) / payDays.length)
+        : null;
+      const medianDays = payDays.length > 0
+        ? (payDays.length % 2 === 1
+            ? payDays[Math.floor(payDays.length / 2)]
+            : Math.round((payDays[payDays.length / 2 - 1] + payDays[payDays.length / 2]) / 2))
+        : null;
+      const maxDays = payDays.length > 0 ? payDays[payDays.length - 1] : null;
+      const minDays = payDays.length > 0 ? payDays[0] : null;
+
+      // Oldest outstanding invoice date
+      const outstandingInvs = vendorInvoices.filter(
+        (pi) => pi.status !== "paid" && pi.status !== "funded"
+      );
+      let oldestOutstandingInvoiceDate: string | null = null;
+      for (const pi of outstandingInvs) {
+        if (pi.issue_date && (!oldestOutstandingInvoiceDate || pi.issue_date < oldestOutstandingInvoiceDate)) {
+          oldestOutstandingInvoiceDate = pi.issue_date;
+        }
+      }
+
+      // Latest invoice date
+      let latestInvoiceDate: string | null = null;
+      for (const pi of vendorInvoices) {
+        if (pi.issue_date && (!latestInvoiceDate || pi.issue_date > latestInvoiceDate)) {
+          latestInvoiceDate = pi.issue_date;
+        }
+      }
+
+      return {
+        ...v,
+        total_invoices: count,
+        open,
+        closed,
+        outstanding,
+        total_invoiced: totalInvoiced,
+        total_paid: totalPaid,
+        oldest_outstanding_invoice_date: oldestOutstandingInvoiceDate,
+        latest_invoice_date: latestInvoiceDate,
+        avg_days: avgDays,
+        median_days: medianDays,
+        max_days: maxDays,
+        min_days: minDays,
+      };
+    });
+
+    res.json(enriched);
   } catch (err) {
     console.error("Reports suppliers error:", err);
     res.status(500).json({ error: "Internal server error" });
