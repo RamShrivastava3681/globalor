@@ -153,10 +153,30 @@ export function getColumns(tab: ReportTab): { key: string; label: string; render
         { key: "vendor_name", label: "Vendor", render: (r: any) => r.vendor?.name ?? "" },
         { key: "client_name", label: "Client", render: (r: any) => r.client?.company_name ?? "" },
         { key: "amount", label: "Amount", render: (r: any) => fmtMoney(r.amount) },
+        { key: "outstanding_amount", label: "Outstanding", render: (r: any) => {
+            const closed = r.status === "paid" || r.status === "funded";
+            return closed ? "0.00" : fmtMoney(Number(r.amount ?? 0) - Number(r.amount_paid ?? 0));
+          } },
+        { key: "amount_paid", label: "Amount Paid", render: (r: any) => r.amount_paid ? fmtMoney(r.amount_paid) : "—" },
+        { key: "advance_rate", label: "Advance Rate", render: (r: any) => `${r.advance_rate ?? 0}%` },
+        { key: "short_payment", label: "Short Payment", render: (r: any) => {
+            const closed = r.status === "paid" || r.status === "funded";
+            if (!closed) return "—";
+            const shortfall = Number(r.amount ?? 0) - Number(r.amount_paid ?? 0);
+            return shortfall > 0 ? fmtMoney(shortfall) : "—";
+          } },
         { key: "issue_date", label: "Issue Date", render: (r: any) => fmtDate(r.issue_date) },
         { key: "due_date", label: "ERP Due Date", render: (r: any) => fmtDate(r.due_date) },
         { key: "contractual_terms", label: "Contractual Payment Terms", render: (r: any) => r.has_contractual_due_date ? "Yes" : "N/A" },
         { key: "paid_date", label: "Paid Date", render: (r: any) => fmtDate(r.paid_date) },
+        { key: "late_days", label: "Late Days", render: (r: any) => {
+            if (!r.due_date) return "—";
+            const due = new Date(r.due_date);
+            const diffDays = Math.floor((Date.now() - due.getTime()) / (1000 * 60 * 60 * 24));
+            if (r.status === "paid" || r.status === "funded") return "—";
+            return diffDays > 0 ? diffDays.toString() : "0";
+          } },
+        { key: "pay_days", label: "Pay Days", render: (r: any) => (r.status === "paid" && r.issue_date && r.paid_date) ? `${daysBetween(r.issue_date, r.paid_date)}d` : "—" },
         { key: "status", label: "Status", render: (r: any) => r.status ?? "" },
         { key: "po_number", label: "PO Number", render: (r: any) => r.po_number ?? "—" },
         { key: "payment_terms_days", label: "Terms (Days)", render: (r: any) => r.payment_terms_days?.toString() ?? "—" },

@@ -217,6 +217,15 @@ router.get("/purchase-invoices", requireAuth, async (req: AuthRequest, res: Resp
       filtered = applyStatusFilter(filtered, statusFilter, PURCHASE_OPEN_STATUSES, PURCHASE_CLOSED_STATUSES);
     }
 
+    const total_amount = filtered.reduce((sum, pi) => sum + Number(pi.amount ?? 0), 0);
+    const total_invoices = filtered.length;
+    const total_outstanding = filtered
+      .filter((pi) => pi.status !== "paid" && pi.status !== "funded")
+      .reduce((sum, pi) => sum + Number(pi.amount ?? 0), 0);
+    const total_paid = filtered
+      .filter((pi) => pi.status === "paid" || pi.status === "funded")
+      .reduce((sum, pi) => sum + Number(pi.amount_paid ?? 0), 0);
+
     const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
     if (hasPagination) {
       const page = Math.max(1, parseInt(req.query.page as string) || 1);
@@ -226,10 +235,10 @@ router.get("/purchase-invoices", requireAuth, async (req: AuthRequest, res: Resp
       const startIdx = (page - 1) * limit;
       const pageItems = filtered.slice(startIdx, startIdx + limit);
       const enriched = pageItems.map(enrichPiFast);
-      res.json({ data: enriched, total, page, limit, totalPages });
+      res.json({ data: enriched, total, page, limit, totalPages, total_amount, total_invoices, total_outstanding, total_paid });
     } else {
       const enriched = filtered.map(enrichPiFast);
-      res.json(enriched);
+      res.json({ data: enriched, total: filtered.length, total_amount, total_invoices, total_outstanding, total_paid });
     }
   } catch (err) {
     console.error("Reports purchase-invoices error:", err);
